@@ -53,3 +53,39 @@ fn fs(inp: VOut) -> @location(0) vec4<f32> {
   let tn = max(max(tmin.x, tmin.y), max(tmin.z, 0.0));
   let tf = min(min(tmax.x, tmax.y), tmax.z);
   if (tf <= tn) { return vec4<f32>(pow(bg, vec3<f32>(1.0 / 2.2)), 1.0); }
+
+  let nsteps = 90;
+  let dt = (tf - tn) / f32(nsteps);
+  let jit = hash12(inp.pos.xy + vec2<f32>(U.a.y * 37.0, U.a.y * 11.0));
+  let L = normalize(vec3<f32>(0.5, 0.8, 0.35));
+
+  var T = 1.0;
+  var col = vec3<f32>(0.0);
+  for (var i = 0; i < nsteps; i += 1) {
+    let pos = ro + rd * (tn + (f32(i) + jit) * dt);
+    let s = sampleSc((pos + vec3<f32>(0.5)) * NF);
+    let sigma = s.x * U.c.x;
+    if (sigma > 0.02) {
+      // short march toward the light for self-shadowing
+      var tau = 0.0;
+      for (var k = 1; k <= 4; k += 1) {
+        let lp = pos + L * (0.05 * f32(k));
+        tau += sampleSc((lp + vec3<f32>(0.5)) * NF).x;
+      }
+      let lit = exp(-tau * U.c.x * 0.05);
+      let smoke = vec3<f32>(0.55, 0.57, 0.62) * (vec3<f32>(0.10, 0.12, 0.17) + vec3<f32>(1.5, 1.35, 1.15) * lit);
+      let heat = s.y;
+      let fire = vec3<f32>(1.0, 0.33, 0.07) * pow(heat, 1.5) * 5.0
+               + vec3<f32>(1.0, 0.78, 0.35) * pow(heat, 4.0) * 7.0;
+      let a = 1.0 - exp(-sigma * dt);
+      col += T * a * (smoke * 0.5 + fire * U.c.y);
+      T *= 1.0 - a;
+      if (T < 0.02) { break; }
+    }
+  }
+
+  var outc = col + T * bg;
+  outc = vec3<f32>(1.0) - exp(-outc * 1.35);
+  outc = pow(outc, vec3<f32>(1.0 / 2.2));
+  return vec4<f32>(outc, 1.0);
+}
