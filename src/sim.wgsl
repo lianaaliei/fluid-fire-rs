@@ -84,3 +84,43 @@ fn forcesK(@builtin(global_invocation_id) g: vec3<u32>) {
   if (el > 0.00001) {
     v += U.a.w * dt * cross(eta / el, curlB[i].xyz);
   }
+
+  // hot gas rises
+  v.y += dt * U.a.z * s.y;
+
+  // emitter
+  let de = distance(cc, U.emit.xyz);
+  if (de < U.emit.w) {
+    let k = 1.0 - de / U.emit.w;
+    let kk = k * k * (3.0 - 2.0 * k);
+    s.x = min(s.x + kk * U.b.x, 2.5);
+    s.y = max(s.y, kk * 1.3);
+    v.y += kk * 0.05;
+    v.x += kk * 0.03 * sin(U.a.y * 2.3 + cc.y * 0.4 + cc.z * 0.3);
+    v.z += kk * 0.03 * cos(U.a.y * 1.9 + cc.y * 0.35 + cc.x * 0.3);
+  }
+
+  // pointer impulse
+  if (U.impv.w > 0.5) {
+    let di = distance(cc, U.imp.xyz);
+    if (di < U.imp.w) {
+      let k = 1.0 - di / U.imp.w;
+      let kk = k * k;
+      v += U.impv.xyz * kk;
+      s.x = min(s.x + kk * 0.12, 2.5);
+      s.y = max(s.y, kk * 0.9);
+    }
+  }
+
+  velD[i] = vec4<f32>(v, 0.0);
+  scD[i] = clamp(s, vec2<f32>(0.0), vec2<f32>(3.0, 2.0));
+}
+
+@compute @workgroup_size(4, 4, 4)
+fn divK(@builtin(global_invocation_id) g: vec3<u32>) {
+  let p = vec3<i32>(g);
+  let d = 0.5 * ((velAt(p + vec3<i32>(1, 0, 0)).x - velAt(p - vec3<i32>(1, 0, 0)).x)
+               + (velAt(p + vec3<i32>(0, 1, 0)).y - velAt(p - vec3<i32>(0, 1, 0)).y)
+               + (velAt(p + vec3<i32>(0, 0, 1)).z - velAt(p - vec3<i32>(0, 0, 1)).z));
+  divB[idx(p)] = d;
+}
