@@ -124,3 +124,39 @@ fn divK(@builtin(global_invocation_id) g: vec3<u32>) {
                + (velAt(p + vec3<i32>(0, 0, 1)).z - velAt(p - vec3<i32>(0, 0, 1)).z));
   divB[idx(p)] = d;
 }
+
+@compute @workgroup_size(4, 4, 4)
+fn jacobiK(@builtin(global_invocation_id) g: vec3<u32>) {
+  let p = vec3<i32>(g);
+  let sum = pAt(p + vec3<i32>(1, 0, 0)) + pAt(p - vec3<i32>(1, 0, 0))
+          + pAt(p + vec3<i32>(0, 1, 0)) + pAt(p - vec3<i32>(0, 1, 0))
+          + pAt(p + vec3<i32>(0, 0, 1)) + pAt(p - vec3<i32>(0, 0, 1));
+  pD[idx(p)] = (sum - divB[idx(p)]) / 6.0;
+}
+
+@compute @workgroup_size(4, 4, 4)
+fn projectK(@builtin(global_invocation_id) g: vec3<u32>) {
+  let p = vec3<i32>(g);
+  let i = idx(p);
+  var v = velS[i].xyz;
+  v -= 0.5 * vec3<f32>(
+    pAt(p + vec3<i32>(1, 0, 0)) - pAt(p - vec3<i32>(1, 0, 0)),
+    pAt(p + vec3<i32>(0, 1, 0)) - pAt(p - vec3<i32>(0, 1, 0)),
+    pAt(p + vec3<i32>(0, 0, 1)) - pAt(p - vec3<i32>(0, 0, 1)));
+  if (p.x == 0 || p.x == N - 1) { v.x = 0.0; }
+  if (p.z == 0 || p.z == N - 1) { v.z = 0.0; }
+  if (p.y == 0) { v.y = 0.0; }
+  velD[i] = vec4<f32>(v, 0.0);
+}
+
+@compute @workgroup_size(4, 4, 4)
+fn advectK(@builtin(global_invocation_id) g: vec3<u32>) {
+  let p = vec3<i32>(g);
+  let i = idx(p);
+  let cc = vec3<f32>(p) + vec3<f32>(0.5);
+  let v = velS[i].xyz;
+  let back = clamp(cc - U.a.x * v, vec3<f32>(0.5), vec3<f32>(NF - 0.5));
+  velD[i] = vec4<f32>(sampleVel(back) * U.b.w, 0.0);
+  let r = sampleSc(back);
+  scD[i] = vec2<f32>(r.x * (1.0 - U.b.y), r.y * (1.0 - U.b.z));
+}
