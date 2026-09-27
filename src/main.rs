@@ -65,3 +65,60 @@ struct Camera {
     pitch: f32,
     dist: f32,
 }
+
+impl Camera {
+    /// Returns (eye, forward, right, up). The fluid box is centred on the origin, side length 1.
+    fn vectors(&self) -> (V3, V3, V3, V3) {
+        let cp = self.pitch.cos();
+        let eye = [
+            self.dist * cp * self.yaw.sin(),
+            self.dist * self.pitch.sin(),
+            self.dist * cp * self.yaw.cos(),
+        ];
+        let fwd = normalize(scale(eye, -1.0));
+        let right = normalize(cross(fwd, [0.0, 1.0, 0.0]));
+        let up = cross(right, fwd);
+        (eye, fwd, right, up)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// GPU side
+// ---------------------------------------------------------------------------
+struct Pipelines {
+    curl: wgpu::ComputePipeline,
+    forces: wgpu::ComputePipeline,
+    div: wgpu::ComputePipeline,
+    jacobi: wgpu::ComputePipeline,
+    project: wgpu::ComputePipeline,
+    advect: wgpu::ComputePipeline,
+}
+
+struct Gpu {
+    surface: wgpu::Surface<'static>,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    config: wgpu::SurfaceConfiguration,
+
+    pipes: Pipelines,
+    render_pipe: wgpu::RenderPipeline,
+
+    ubuf: wgpu::Buffer,
+    vel: [wgpu::Buffer; 2],
+    sc: [wgpu::Buffer; 2], // (smoke density, temperature)
+    pr: [wgpu::Buffer; 2],
+    div: wgpu::Buffer,
+    curl: wgpu::Buffer,
+
+    sim_bgs: Vec<wgpu::BindGroup>, // indexed by vi*4 + si*2 + pi
+    render_bgs: Vec<wgpu::BindGroup>, // indexed by si
+
+    // which half of each ping-pong pair currently holds the "source" data
+    vi: usize,
+    si: usize,
+    pi: usize,
+}
+
+fn shader_source(body: &str) -> String {
+    format!("{}\n{}", include_str!("common.wgsl"), body).replace("{{N}}", &N.to_string())
+}
