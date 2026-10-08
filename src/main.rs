@@ -122,3 +122,121 @@ struct Gpu {
 fn shader_source(body: &str) -> String {
     format!("{}\n{}", include_str!("common.wgsl"), body).replace("{{N}}", &N.to_string())
 }
+
+fn storage_buffer(device: &wgpu::Device, label: &str, bytes: u64) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: bytes,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn layout_entry(
+    binding: u32,
+    ty: wgpu::BufferBindingType,
+    visibility: wgpu::ShaderStages,
+) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility,
+        ty: wgpu::BindingType::Buffer {
+            ty,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
+fn bind_entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
+    wgpu::BindGroupEntry {
+        binding,
+        resource: buffer.as_entire_binding(),
+    }
+}
+
+impl Gpu {
+    async fn new(window: Arc<Window>) -> Gpu {
+        let size = window.inner_size();
+
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::PRIMARY,
+            ..Default::default()
+        });
+        let surface = instance
+            .create_surface(window.clone())
+            .expect("could not create a window surface");
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                compatible_surface: Some(&surface),
+                force_fallback_adapter: false,
+            })
+            .await
+            .expect("no suitable GPU adapter found");
+        println!("GPU: {}", adapter.get_info().name);
+
+        let (device, queue) = adapter
+            .request_device(
+                &wgpu::DeviceDescriptor {
+                    label: Some("fluid-fire device"),
+                    required_features: wgpu::Features::empty(),
+                    required_limits: wgpu::Limits::default(),
+                },
+                None,
+            )
+            .await
+            .expect("could not open the GPU device");
+
+        // The fragment shader already applies gamma, so draw to a non-sRGB surface format.
+        let caps = surface.get_capabilities(&adapter);
+        let format = caps
+            .formats
+            .iter()
+            .copied()
+            .find(|f| !f.is_srgb())
+            .unwrap_or(caps.formats[0]);
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width: size.width.max(1),
+            height: size.height.max(1),
+            present_mode: wgpu::PresentMode::AutoVsync,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: caps.alpha_modes[0],
+            view_formats: vec![],
+        };
+        surface.configure(&device, &config);
+
+        // ---- buffers -------------------------------------------------------------------
+        let cells = (N as u64).pow(3);
+        let ubuf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("params"),
+            size: 160,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let vel = [
+            storage_buffer(&device, "vel0", cells * 16),
+            storage_buffer(&device, "vel1", cells * 16),
+        ];
+        let sc = [
+            storage_buffer(&device, "sc0", cells * 8),
+            storage_buffer(&device, "sc1", cells * 8),
+        ];
+        let pr = [
+            storage_buffer(&device, "p0", cells * 4),
+            storage_buffer(&device, "p1", cells * 4),
+        ];
+        let div = storage_buffer(&device, "div", cells * 4);
+        let curl = storage_buffer(&device, "curl", cells * 16);
+
+        // ---- simulation pipelines --------------------------------------------------------
+        let sim_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("sim"),
+            source: wgpu::ShaderSource::Wgsl(shader_source(include_str!("sim.wgsl")).into()),
+        });
+
+        let ro = wgpu::BufferBindingType::Storage { read_only: true };
+        let rw = wgpu::BufferBindingType::Storage { read_only: false };
