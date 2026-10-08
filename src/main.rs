@@ -610,3 +610,59 @@ impl App {
         }
         false
     }
+
+    fn cursor_moved(&mut self, x: f64, y: f64) {
+        if self.left {
+            let dx = (x - self.cursor.0) as f32;
+            let dy = (y - self.cursor.1) as f32;
+            self.cam.yaw -= dx * 0.006;
+            self.cam.pitch = (self.cam.pitch + dy * 0.006).clamp(-1.1, 1.3);
+        }
+        if self.right {
+            let g = self.pointer_to_grid(x, y);
+            if let Some(prev) = self.last_grid {
+                let mut v = [
+                    (g[0] - prev[0]) * 0.1,
+                    (g[1] - prev[1]) * 0.1,
+                    (g[2] - prev[2]) * 0.1,
+                ];
+                let m = length(v);
+                if m > 1.2 {
+                    v = scale(v, 1.2 / m);
+                }
+                self.impulse = Some((g, v));
+            }
+            self.last_grid = Some(g);
+        }
+        self.cursor = (x, y);
+    }
+
+    fn render(&mut self, elwt: &winit::event_loop::EventLoopWindowTarget<()>) {
+        self.time += 0.016;
+        let uniforms = self.build_uniforms();
+        let reset = std::mem::take(&mut self.reset);
+        match self.gpu.frame(&uniforms, reset) {
+            Ok(()) => self.update_title(),
+            Err(wgpu::SurfaceError::Lost) | Err(wgpu::SurfaceError::Outdated) => {
+                let (w, h) = (self.gpu.config.width, self.gpu.config.height);
+                self.gpu.resize(w, h);
+            }
+            Err(wgpu::SurfaceError::OutOfMemory) => elwt.exit(),
+            Err(e) => eprintln!("surface error: {e:?}"),
+        }
+    }
+}
+
+fn main() {
+    println!("Fluid Fire — left drag: orbit | right drag: paint fire | wheel: zoom");
+    println!("Q/A buoyancy  W/S swirl  E/D cooling  R reset  Esc quit");
+
+    let event_loop = EventLoop::new().expect("could not create the event loop");
+    let window = Arc::new(
+        WindowBuilder::new()
+            .with_title("Fluid Fire")
+            .with_inner_size(LogicalSize::new(1100.0, 760.0))
+            .build(&event_loop)
+            .expect("could not create the window"),
+    );
+    let mut app = pollster::block_on(App::new(window));
