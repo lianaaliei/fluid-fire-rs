@@ -485,3 +485,128 @@ struct App {
     swirl: f32,
     cool: f32,
     time: f32,
+
+    left: bool,
+    right: bool,
+    cursor: (f64, f64),
+    last_grid: Option<V3>,
+    impulse: Option<(V3, V3)>, // (grid position, velocity) applied next frame
+    reset: bool,
+
+    fps_clock: Instant,
+    fps_frames: u32,
+}
+
+fn put(u: &mut [f32; 40], offset: usize, v: [f32; 4]) {
+    u[offset..offset + 4].copy_from_slice(&v);
+}
+
+impl App {
+    async fn new(window: Arc<Window>) -> App {
+        let gpu = Gpu::new(window.clone()).await;
+        App {
+            window,
+            gpu,
+            cam: Camera { yaw: 0.6, pitch: 0.28, dist: 1.85 },
+            buoy: 0.011,
+            swirl: 0.35,
+            cool: 0.010,
+            time: 0.0,
+            left: false,
+            right: false,
+            cursor: (0.0, 0.0),
+            last_grid: None,
+            impulse: None,
+            reset: false,
+            fps_clock: Instant::now(),
+            fps_frames: 0,
+        }
+    }
+
+    /// Where the mouse pointer lands on a plane through the box centre that faces the camera,
+    /// in grid-cell coordinates (kept a few cells away from the walls).
+    fn pointer_to_grid(&self, px: f64, py: f64) -> V3 {
+        let w = self.gpu.config.width as f32;
+        let h = self.gpu.config.height as f32;
+        let nx = px as f32 / w * 2.0 - 1.0;
+        let ny = 1.0 - py as f32 / h * 2.0;
+        let aspect = w / h;
+        let (eye, fwd, right, up) = self.cam.vectors();
+        let dir = normalize(add(
+            fwd,
+            add(scale(right, nx * aspect * TAN_HALF), scale(up, ny * TAN_HALF)),
+        ));
+        let t = -dot(eye, fwd) / dot(dir, fwd);
+        let p = add(eye, scale(dir, t));
+        let n = N as f32;
+        [
+            ((p[0] + 0.5) * n).clamp(3.0, n - 3.0),
+            ((p[1] + 0.5) * n).clamp(3.0, n - 3.0),
+            ((p[2] + 0.5) * n).clamp(3.0, n - 3.0),
+        ]
+    }
+
+    fn build_uniforms(&mut self) -> [f32; 40] {
+        let t = self.time;
+        let n = N as f32;
+        let (eye, fwd, right, up) = self.cam.vectors();
+        let aspect = self.gpu.config.width as f32 / self.gpu.config.height as f32;
+
+        let mut u = [0.0f32; 40];
+        put(&mut u, 0, [1.0, t, self.buoy, self.swirl]);
+        // emitter wanders a little so the plume never looks mechanical
+        put(
+            &mut u,
+            4,
+            [n / 2.0 + (t * 0.37).sin() * 5.0, 6.0, n / 2.0 + (t * 0.29).cos() * 5.0, 6.5],
+        );
+        put(&mut u, 8, [0.30, 0.0015, self.cool, 0.97]);
+        match self.impulse.take() {
+            Some((p, v)) => {
+                put(&mut u, 12, [p[0], p[1], p[2], 5.5]);
+                put(&mut u, 16, [v[0], v[1], v[2], 1.0]);
+            }
+            None => {
+                put(&mut u, 12, [0.0, 0.0, 0.0, 1.0]);
+                put(&mut u, 16, [0.0, 0.0, 0.0, 0.0]);
+            }
+        }
+        put(&mut u, 20, [eye[0], eye[1], eye[2], aspect]);
+        put(&mut u, 24, [fwd[0], fwd[1], fwd[2], TAN_HALF]);
+        put(&mut u, 28, [right[0], right[1], right[2], 0.0]);
+        put(&mut u, 32, [up[0], up[1], up[2], 0.0]);
+        put(&mut u, 36, [9.0, 1.0, 0.0, 0.0]);
+        u
+    }
+
+    fn update_title(&mut self) {
+        self.fps_frames += 1;
+        let elapsed = self.fps_clock.elapsed().as_secs_f32();
+        if elapsed >= 0.5 {
+            let fps = self.fps_frames as f32 / elapsed;
+            self.window.set_title(&format!(
+                "Fluid Fire  |  {:.0} fps  |  {}^3 grid  |  buoyancy {:.3}  swirl {:.2}  cooling {:.3}",
+                fps, N, self.buoy, self.swirl, self.cool
+            ));
+            self.fps_clock = Instant::now();
+            self.fps_frames = 0;
+        }
+    }
+
+    fn handle_key(&mut self, key: &Key) -> bool {
+        match key {
+            Key::Named(NamedKey::Escape) => return true,
+            Key::Character(c) => match c.to_lowercase().as_str() {
+                "r" => self.reset = true,
+                "q" => self.buoy = (self.buoy + 0.0005).min(0.03),
+                "a" => self.buoy = (self.buoy - 0.0005).max(0.0),
+                "w" => self.swirl = (self.swirl + 0.05).min(1.0),
+                "s" => self.swirl = (self.swirl - 0.05).max(0.0),
+                "e" => self.cool = (self.cool + 0.001).min(0.03),
+                "d" => self.cool = (self.cool - 0.001).max(0.002),
+                _ => {}
+            },
+            _ => {}
+        }
+        false
+    }
