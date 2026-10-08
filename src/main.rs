@@ -445,3 +445,43 @@ impl Gpu {
         self.vi = vi;
         self.si = si;
         self.pi = pi;
+
+        // ---- draw ------------------------------------------------------------------------
+        {
+            let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("volume"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            rp.set_pipeline(&self.render_pipe);
+            rp.set_bind_group(0, &self.render_bgs[self.si], &[]);
+            rp.draw(0..3, 0..1);
+        }
+
+        self.queue.submit(Some(enc.finish()));
+        output.present();
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// application state + input
+// ---------------------------------------------------------------------------
+struct App {
+    window: Arc<Window>,
+    gpu: Gpu,
+
+    cam: Camera,
+    buoy: f32,
+    swirl: f32,
+    cool: f32,
+    time: f32,
