@@ -240,3 +240,63 @@ impl Gpu {
 
         let ro = wgpu::BufferBindingType::Storage { read_only: true };
         let rw = wgpu::BufferBindingType::Storage { read_only: false };
+        let c = wgpu::ShaderStages::COMPUTE;
+        let sim_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("sim bgl"),
+            entries: &[
+                layout_entry(0, wgpu::BufferBindingType::Uniform, c),
+                layout_entry(1, ro, c),
+                layout_entry(2, rw, c),
+                layout_entry(3, ro, c),
+                layout_entry(4, rw, c),
+                layout_entry(5, ro, c),
+                layout_entry(6, rw, c),
+                layout_entry(7, rw, c),
+                layout_entry(8, rw, c),
+            ],
+        });
+        let sim_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("sim layout"),
+            bind_group_layouts: &[&sim_bgl],
+            push_constant_ranges: &[],
+        });
+        let make = |entry: &str| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&sim_layout),
+                module: &sim_module,
+                entry_point: entry,
+            })
+        };
+        let pipes = Pipelines {
+            curl: make("curlK"),
+            forces: make("forcesK"),
+            div: make("divK"),
+            jacobi: make("jacobiK"),
+            project: make("projectK"),
+            advect: make("advectK"),
+        };
+
+        // One bind group for every combination of ping-pong parities.
+        let mut sim_bgs = Vec::new();
+        for vi in 0..2 {
+            for si in 0..2 {
+                for pi in 0..2 {
+                    sim_bgs.push(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("sim bg"),
+                        layout: &sim_bgl,
+                        entries: &[
+                            bind_entry(0, &ubuf),
+                            bind_entry(1, &vel[vi]),
+                            bind_entry(2, &vel[1 - vi]),
+                            bind_entry(3, &sc[si]),
+                            bind_entry(4, &sc[1 - si]),
+                            bind_entry(5, &pr[pi]),
+                            bind_entry(6, &pr[1 - pi]),
+                            bind_entry(7, &div),
+                            bind_entry(8, &curl),
+                        ],
+                    }));
+                }
+            }
+        }
