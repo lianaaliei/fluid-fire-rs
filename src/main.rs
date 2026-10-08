@@ -300,3 +300,148 @@ impl Gpu {
                 }
             }
         }
+
+        // ---- render pipeline -----------------------------------------------------------
+        let render_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("render"),
+            source: wgpu::ShaderSource::Wgsl(shader_source(include_str!("render.wgsl")).into()),
+        });
+        let f = wgpu::ShaderStages::FRAGMENT;
+        let render_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("render bgl"),
+            entries: &[
+                layout_entry(0, wgpu::BufferBindingType::Uniform, f),
+                layout_entry(1, ro, f),
+            ],
+        });
+        let render_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("render layout"),
+            bind_group_layouts: &[&render_bgl],
+            push_constant_ranges: &[],
+        });
+        let render_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("volume render"),
+            layout: Some(&render_layout),
+            vertex: wgpu::VertexState {
+                module: &render_module,
+                entry_point: "vs",
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &render_module,
+                entry_point: "fs",
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+        });
+        let render_bgs = (0..2)
+            .map(|si| {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("render bg"),
+                    layout: &render_bgl,
+                    entries: &[bind_entry(0, &ubuf), bind_entry(1, &sc[si])],
+                })
+            })
+            .collect();
+
+        Gpu {
+            surface,
+            device,
+            queue,
+            config,
+            pipes,
+            render_pipe,
+            ubuf,
+            vel,
+            sc,
+            pr,
+            div,
+            curl,
+            sim_bgs,
+            render_bgs,
+            vi: 0,
+            si: 0,
+            pi: 0,
+        }
+    }
+
+    fn resize(&mut self, width: u32, height: u32) {
+        if width == 0 || height == 0 {
+            return;
+        }
+        self.config.width = width;
+        self.config.height = height;
+        self.surface.configure(&self.device, &self.config);
+    }
+
+    /// Runs the simulation for one frame and draws it.
+    fn frame(&mut self, uniforms: &[f32; 40], reset: bool) -> Result<(), wgpu::SurfaceError> {
+        let output = self.surface.get_current_texture()?;
+        let view = output.texture.create_view(&wgpu::TextureViewDescriptor::default());
+
+        self.queue
+            .write_buffer(&self.ubuf, 0, bytemuck::cast_slice(uniforms));
+
+        let mut enc = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
+
+        if reset {
+            for b in self
+                .vel
+                .iter()
+                .chain(self.sc.iter())
+                .chain(self.pr.iter())
+                .chain([&self.div, &self.curl])
+            {
+                enc.clear_buffer(b, 0, None);
+            }
+            self.vi = 0;
+            self.si = 0;
+            self.pi = 0;
+        }
+
+        // ---- simulation ------------------------------------------------------------------
+        let (mut vi, mut si, mut pi) = (self.vi, self.si, self.pi);
+        {
+            let wg = N / 4;
+            let bgs = &self.sim_bgs;
+            let pp = &self.pipes;
+            let mut cp = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("stable fluids"),
+                timestamp_writes: None,
+            });
+            macro_rules! run {
+                ($pipeline:expr) => {{
+                    cp.set_pipeline($pipeline);
+                    cp.set_bind_group(0, &bgs[vi * 4 + si * 2 + pi], &[]);
+                    cp.dispatch_workgroups(wg, wg, wg);
+                }};
+            }
+            for _ in 0..SUBSTEPS {
+                run!(&pp.curl);
+                run!(&pp.forces);
+                vi ^= 1;
+                si ^= 1;
+                run!(&pp.div);
+                for _ in 0..ITER {
+                    run!(&pp.jacobi);
+                    pi ^= 1;
+                }
+                run!(&pp.project);
+                vi ^= 1;
+                run!(&pp.advect);
+                vi ^= 1;
+                si ^= 1;
+            }
+        }
+        self.vi = vi;
+        self.si = si;
+        self.pi = pi;
