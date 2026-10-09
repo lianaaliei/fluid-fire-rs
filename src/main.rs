@@ -666,3 +666,60 @@ fn main() {
             .expect("could not create the window"),
     );
     let mut app = pollster::block_on(App::new(window));
+
+    event_loop
+        .run(move |event, elwt| {
+            elwt.set_control_flow(ControlFlow::Poll);
+            match event {
+                Event::WindowEvent { event, window_id } if window_id == app.window.id() => {
+                    match event {
+                        WindowEvent::CloseRequested => elwt.exit(),
+                        WindowEvent::Resized(size) => app.gpu.resize(size.width, size.height),
+                        WindowEvent::RedrawRequested => app.render(elwt),
+                        WindowEvent::CursorMoved { position, .. } => {
+                            app.cursor_moved(position.x, position.y)
+                        }
+                        WindowEvent::MouseInput { state, button, .. } => {
+                            let down = state == ElementState::Pressed;
+                            match button {
+                                MouseButton::Left => app.left = down,
+                                MouseButton::Right => {
+                                    app.right = down;
+                                    app.last_grid = if down {
+                                        Some(app.pointer_to_grid(app.cursor.0, app.cursor.1))
+                                    } else {
+                                        None
+                                    };
+                                }
+                                _ => {}
+                            }
+                        }
+                        WindowEvent::MouseWheel { delta, .. } => {
+                            let dy = match delta {
+                                MouseScrollDelta::LineDelta(_, y) => y,
+                                MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
+                            };
+                            app.cam.dist = (app.cam.dist * (1.0 - dy * 0.08)).clamp(1.1, 3.2);
+                        }
+                        WindowEvent::KeyboardInput {
+                            event:
+                                KeyEvent {
+                                    logical_key,
+                                    state: ElementState::Pressed,
+                                    ..
+                                },
+                            ..
+                        } => {
+                            if app.handle_key(&logical_key) {
+                                elwt.exit();
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Event::AboutToWait => app.window.request_redraw(),
+                _ => {}
+            }
+        })
+        .expect("event loop error");
+}
