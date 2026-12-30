@@ -1,4 +1,4 @@
-//! Fluid Fire — real-time 3D "Stable Fluids" (Jos Stam) smoke and fire on the GPU.
+//! Fluid Fire, real-time 3D "Stable Fluids" (Jos Stam) smoke and fire on the GPU.
 //!
 //! Every simulation step runs as WGSL compute shaders through wgpu:
 //!   curl -> forces (vorticity + buoyancy + emitter) -> divergence

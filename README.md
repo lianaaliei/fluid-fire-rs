@@ -24,10 +24,10 @@ Needs a recent Rust toolchain (stable) and a GPU with Vulkan, Metal or DX12.
 
 ## Layout
 
-- `src/main.rs` — window, wgpu setup, per-frame simulation + render loop, input
-- `src/common.wgsl` — constants and the uniform struct shared by both shaders
-- `src/sim.wgsl` — compute kernels: curl, forces, divergence, Jacobi, project, advect
-- `src/render.wgsl` — volume ray marching with self-shadowing and fire emission
+- `src/main.rs`: window, wgpu setup, per-frame simulation + render loop, input
+- `src/common.wgsl`: constants and the uniform struct shared by both shaders
+- `src/sim.wgsl`: compute kernels: curl, forces, divergence, Jacobi, project, advect
+- `src/render.wgsl`: volume ray marching with self-shadowing and fire emission
 
 ## Tweaking
 
